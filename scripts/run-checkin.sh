@@ -35,6 +35,20 @@ run_agent() {
                 echo "[skip] codex not on PATH"
                 return 127
             fi
+            local login_out
+            login_out=$(timeout -k 5 15 codex login status </dev/null 2>&1)
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+                local timeout_rc=124 killed_rc=137
+                if [ "$rc" -eq "$timeout_rc" ] || [ "$rc" -eq "$killed_rc" ]; then
+                    echo "[fail] codex login status timed out (exit=$rc)"
+                else
+                    echo "[fail] codex login check failed (login status exit=$rc)"
+                fi
+                [ -n "$login_out" ] && echo "$login_out"
+                return "$rc"
+            fi
+            echo "[ok] codex login status: $(printf '%s' "$login_out" | tr '\n' ' ')"
             expect "$DRIVER" codex "${CHECKIN_PROMPT:-Hey!}"
             rc=$?
             if [ "$rc" -ne 0 ]; then

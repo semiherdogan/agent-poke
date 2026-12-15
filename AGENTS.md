@@ -25,7 +25,7 @@ The production schedule is provider-specific. `config/schedule.cron` is the sour
 - keeps only the newest `LOG_KEEP` run logs
 - sends one Telegram message when at least one agent check-in exits non-zero (see Failure notifications)
 
-For Codex, `lib/drive-agent.expect` launches the interactive CLI with `CHECKIN_PROMPT`, waits for output to settle, then exits the process.
+For Codex, `run-checkin.sh` first runs `codex login status` and fails the check-in when it reports not logged in. Then `lib/drive-agent.expect` launches the interactive CLI with `CHECKIN_PROMPT`, waits for output to settle, then exits the process.
 
 For Claude, `run-checkin.sh` runs `claude -p` with `--output-format json --max-turns 1` under `timeout` (`CLAUDE_TIMEOUT_SECS`, default 90). The check-in fails unless the JSON result has `is_error: false` and a non-empty `result`.
 
@@ -124,9 +124,9 @@ Test the path with an unsupported agent name, which exits non-zero without conta
 docker compose run --rm agent-poke checkin bogus
 ```
 
-Notified: any agent that exits non-zero. That covers Claude check-in failures, a failed Ollama API request, Ollama enabled without `OLLAMA_API_KEY`, a Codex driver that exits non-zero, a missing CLI binary, and an unsupported agent name.
+Notified: any agent that exits non-zero. That covers Claude check-in failures, a failed Ollama API request, Ollama enabled without `OLLAMA_API_KEY`, Codex not logged in, a Codex driver that exits non-zero, a missing CLI binary, and an unsupported agent name.
 
-Not notified (known limitation): a Codex run where the interactive driver exits normally without a real model response, for example when the Codex login has expired, because the driver does not verify the response.
+Not notified (known limitation): a Codex login that expired or was revoked on the server side can still pass, because `codex login status` only reads local credentials, and the interactive driver does not verify that a real model response arrived.
 
 ## Local workflow rules
 

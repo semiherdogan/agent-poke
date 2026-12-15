@@ -119,6 +119,7 @@ docker compose run --rm agent-poke checkin ollama
 
 Codex check-ins use an interactive CLI flow:
 
+- run `codex login status` and fail the check-in if Codex is not logged in
 - start the interactive CLI with `CHECKIN_PROMPT` as the initial prompt
 - wait for output to settle
 - exit the CLI
@@ -147,9 +148,9 @@ Test the path with an unsupported agent name, which exits non-zero without conta
 docker compose run --rm agent-poke checkin bogus
 ```
 
-Notified: any agent that exits non-zero. That covers Claude check-in failures, a failed Ollama API request, Ollama enabled without `OLLAMA_API_KEY`, a Codex driver that exits non-zero, a missing CLI binary, and an unsupported agent name.
+Notified: any agent that exits non-zero. That covers Claude check-in failures, a failed Ollama API request, Ollama enabled without `OLLAMA_API_KEY`, Codex not logged in, a Codex driver that exits non-zero, a missing CLI binary, and an unsupported agent name.
 
-Not notified (known limitation): a Codex run where the interactive driver exits normally without a real model response, for example when the Codex login has expired, because the driver does not verify the response.
+Not notified (known limitation): a Codex login that expired or was revoked on the server side can still pass, because `codex login status` only reads local credentials, and the interactive driver does not verify that a real model response arrived.
 
 ## Trust and Usage Notes
 
