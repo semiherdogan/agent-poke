@@ -42,7 +42,19 @@ run_agent() {
                 echo "[skip] claude not on PATH"
                 return 127
             fi
-            expect "$DRIVER" claude "${CHECKIN_PROMPT:-Hey!}"
+            local output rc
+            output="$(timeout -k 10 "${CLAUDE_TIMEOUT_SECS:-90}" claude -p "${CHECKIN_PROMPT:-Hey!}" --output-format json --max-turns 1 </dev/null)"
+            rc=$?
+            if [ "$rc" -eq 0 ] && jq -e '.type == "result" and .is_error == false and (.result | type == "string" and length > 0)' >/dev/null 2>&1 <<< "$output"; then
+                jq -r '"[ok] claude session=\(.session_id // "?") duration_ms=\(.duration_ms // "?")", .result' <<< "$output"
+            else
+                echo "[fail] claude exit=$rc"
+                printf '%s\n' "$output"
+                if [ "$rc" -ne 0 ]; then
+                    return "$rc"
+                fi
+                return 1
+            fi
             ;;
         ollama)
             if [ -z "${OLLAMA_API_KEY:-}" ]; then
@@ -66,6 +78,47 @@ run_agent() {
     echo
 }
 
+notify_failure() {
+    local text clean entry name rc curl_err curl_rc
+
+    if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TELEGRAM_CHAT_ID:-}" ]; then
+        echo "[skip] telegram not configured"
+        return 0
+    fi
+
+    text="agent-poke: check-in failed on $(hostname)"
+    for entry in "$@"; do
+        text+=$'\n'"${entry%%:*} exit=${entry#*:}"
+    done
+    for entry in "$@"; do
+        name="${entry%%:*}"
+        text+=$'\n\n'"--- $name ---"$'\n'"$(tail -c 600 "$TMP_DIR/$name.log" 2>/dev/null)"
+    done
+    text+=$'\n\n'"$(date '+%Y-%m-%d %H:%M:%S')"
+    text="${text:0:3500}"
+
+    # Byte-based cuts in the C locale can split a UTF-8 character; Telegram rejects invalid UTF-8.
+    clean="$(printf '%s' "$text" | iconv -f UTF-8 -t UTF-8 -c 2>/dev/null)"
+    if [ -n "$clean" ]; then
+        text="$clean"
+    fi
+
+    # Capture stderr so the token can be redacted if curl ever echoes the URL.
+    curl_err="$(curl -fsS --max-time 15 -o /dev/null "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+        --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+        --data-urlencode "text=${text}" 2>&1)"
+    curl_rc=$?
+    if [ "$curl_rc" -eq 0 ]; then
+        echo "[ok] telegram notification sent"
+    else
+        echo "[warn] telegram notification failed (curl exit=$curl_rc)"
+        if [ -n "$curl_err" ]; then
+            echo "${curl_err//"$TELEGRAM_BOT_TOKEN"/<redacted>}"
+        fi
+    fi
+    return 0
+}
+
 {
     echo "agent-poke run @ $(date)"
     echo "cwd: $(pwd)"
@@ -77,6 +130,7 @@ run_agent() {
     status=0
     pids=()
     names=()
+    failed=()
 
     for agent in "${AGENTS[@]}"; do
         (
@@ -93,10 +147,13 @@ run_agent() {
         agent="${names[$index]}"
         pid="${pids[$index]}"
 
-        if wait "$pid"; then
+        wait "$pid"
+        rc=$?
+        if [ "$rc" -eq 0 ]; then
             echo "[ok] $agent"
         else
-            echo "[warn] $agent check-in exited non-zero"
+            echo "[warn] $agent check-in exited non-zero (exit=$rc)"
+            failed+=("$agent:$rc")
             status=1
         fi
 
@@ -106,6 +163,10 @@ run_agent() {
             cat "$TMP_DIR/$agent.log"
         fi
     done
+
+    if [ "${#failed[@]}" -gt 0 ]; then
+        notify_failure "${failed[@]}"
+    fi
 
     echo "=== done @ $(date '+%Y-%m-%d %H:%M:%S') ==="
     exit "$status"

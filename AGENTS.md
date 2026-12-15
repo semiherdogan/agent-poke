@@ -23,8 +23,11 @@ The production schedule is provider-specific. `config/schedule.cron` is the sour
 - starts enabled agents in parallel
 - writes logs to `logs/run-*.log`
 - keeps only the newest `LOG_KEEP` run logs
+- sends one Telegram message when at least one agent check-in exits non-zero (see Failure notifications)
 
-For Codex and Claude, `lib/drive-agent.expect` launches the interactive CLI with `CHECKIN_PROMPT`, waits for output to settle, then exits the process.
+For Codex, `lib/drive-agent.expect` launches the interactive CLI with `CHECKIN_PROMPT`, waits for output to settle, then exits the process.
+
+For Claude, `run-checkin.sh` runs `claude -p` with `--output-format json --max-turns 1` under `timeout` (`CLAUDE_TIMEOUT_SECS`, default 90). The check-in fails unless the JSON result has `is_error: false` and a non-empty `result`.
 
 For Ollama Cloud, `run-checkin.sh` uses `curl` to send `CHECKIN_PROMPT` to `https://ollama.com/api/chat` with `stream: false`.
 
@@ -49,7 +52,7 @@ For Ollama Cloud specifically, using `OLLAMA_API_KEY` is acceptable as long as i
 - `config/schedule.cron`: scheduled check-in times.
 - `scripts/entrypoint.sh`: dispatches `schedule`, `checkin`, and login commands.
 - `scripts/run-checkin.sh`: agent selection, parallel execution, log retention.
-- `lib/drive-agent.expect`: interactive CLI driver for Codex/Claude-style agents.
+- `lib/drive-agent.expect`: interactive CLI driver for Codex.
 - `scripts/login-codex.sh`: Codex login wrapper.
 - `scripts/login-claude.sh`: Claude login wrapper.
 - `logs/`: runtime logs, ignored except `.gitkeep`.
@@ -72,10 +75,10 @@ AGENTS: ollama
 Manual runs can target one or more agents:
 
 ```sh
-rtk docker compose run --rm agent-poke checkin codex
-rtk docker compose run --rm agent-poke checkin claude
-rtk docker compose run --rm agent-poke checkin codex claude
-rtk docker compose run --rm agent-poke checkin ollama
+docker compose run --rm agent-poke checkin codex
+docker compose run --rm agent-poke checkin claude
+docker compose run --rm agent-poke checkin codex claude
+docker compose run --rm agent-poke checkin ollama
 ```
 
 ## Ollama Cloud
@@ -98,8 +101,33 @@ If `ollama` is enabled but `OLLAMA_API_KEY` is missing, the runner logs:
 The first verification should be a manual check-in with logs confirming a real response from Ollama:
 
 ```sh
-rtk docker compose run --rm agent-poke checkin ollama
+docker compose run --rm agent-poke checkin ollama
 ```
+
+## Failure notifications
+
+The runner can send a Telegram message when a check-in fails. Put the values in `.env`, not in git:
+
+```sh
+TELEGRAM_BOT_TOKEN=your_bot_token
+TELEGRAM_CHAT_ID=your_chat_id
+```
+
+A message is sent only when an agent's check-in exits non-zero, and it never changes the run's exit status. If either variable is unset, the runner logs:
+
+```text
+[skip] telegram not configured
+```
+
+Test the path with an unsupported agent name, which exits non-zero without contacting any provider:
+
+```sh
+docker compose run --rm agent-poke checkin bogus
+```
+
+Notified: any agent that exits non-zero. That covers Claude check-in failures, a missing CLI binary, an unsupported agent name, and Ollama enabled without `OLLAMA_API_KEY`.
+
+Not notified (known limitation): a Codex run where the interactive driver finished without a real response, and an Ollama API request that fails after it is sent. Those two paths do not propagate a non-zero exit.
 
 ## Local workflow rules
 

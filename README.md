@@ -37,7 +37,7 @@ Run a manual check:
 docker compose run --rm agent-poke checkin
 ```
 
-This verifies that saved login state works inside the container. It also lets you answer any first-run workspace trust prompt before the scheduled runs start.
+This verifies that saved login state works inside the container. It also lets you answer any first-run Codex workspace trust prompt before the scheduled runs start.
 
 Start the scheduler:
 
@@ -117,11 +117,13 @@ docker compose run --rm agent-poke checkin claude
 docker compose run --rm agent-poke checkin ollama
 ```
 
-Codex and Claude check-ins use the same interactive CLI flow:
+Codex check-ins use an interactive CLI flow:
 
 - start the interactive CLI with `CHECKIN_PROMPT` as the initial prompt
 - wait for output to settle
 - exit the CLI
+
+Claude check-ins run `claude -p` with `--output-format json --max-turns 1`. The runner fails the check-in unless the JSON result has `is_error: false` and a non-empty `result`. The call is limited by `CLAUDE_TIMEOUT_SECS` (default 90).
 
 Ollama Cloud sends `CHECKIN_PROMPT` to the chat API with `OLLAMA_API_KEY`.
 
@@ -129,15 +131,36 @@ Agents are started in parallel during the same scheduled run, so a slow response
 
 Override the message with `CHECKIN_PROMPT` in `docker-compose.yml`.
 
+## Failure Notifications
+
+The runner can send a Telegram message when a check-in fails. Put the values in `.env`, not in git:
+
+```sh
+TELEGRAM_BOT_TOKEN=your_bot_token
+TELEGRAM_CHAT_ID=your_chat_id
+```
+
+A message is sent only when an agent's check-in exits non-zero. If either variable is unset, the runner logs `[skip] telegram not configured`.
+
+Test the path with an unsupported agent name, which exits non-zero without contacting any provider:
+
+```sh
+docker compose run --rm agent-poke checkin bogus
+```
+
+Notified: any agent that exits non-zero. That covers Claude check-in failures, a missing CLI binary, an unsupported agent name, and Ollama enabled without `OLLAMA_API_KEY`.
+
+Not notified (known limitation): a Codex run where the interactive driver finished without a real response, and an Ollama API request that fails after it is sent. Those two paths do not propagate a non-zero exit.
+
 ## Trust and Usage Notes
 
-After login, run one manual check so Codex and Claude can ask and remember any workspace trust prompt:
+After login, run one manual check so Codex can ask and remember any workspace trust prompt, and to confirm Claude returns a real response:
 
 ```sh
 docker compose run --rm agent-poke checkin
 ```
 
-Scheduled Codex and Claude runs use the same interactive path. That keeps their behavior aligned with normal CLI usage instead of using programmatic modes like `codex exec` or `claude -p`.
+Scheduled Codex runs use the interactive path. That keeps its behavior aligned with normal CLI usage instead of using programmatic modes like `codex exec`. Claude uses `claude -p` so the result can be verified.
 
 These check-ins make real model requests and count as usage for their respective CLIs.
 
@@ -188,7 +211,7 @@ Scheduler logs are visible with:
 docker compose logs -f agent-poke
 ```
 
-Raw Codex and Claude TUI output is hidden by default because it contains terminal escape sequences. To debug raw agent output, set:
+Raw Codex TUI output is hidden by default because it contains terminal escape sequences. To debug raw Codex output (`RAW_AGENT_OUTPUT` applies to Codex only), set:
 
 ```yaml
 RAW_AGENT_OUTPUT: 1
@@ -211,7 +234,7 @@ Depending on your server setup, the `chown` command may need `sudo`.
 ## Server Notes
 
 - Keep the `agent_home` volume. Removing it removes CLI login state.
-- Keep `/workspace` stable. If Codex or Claude asks to trust the working directory, approve it once during manual login or manual check.
+- Keep `/workspace` stable. If Codex asks to trust the working directory, approve it once during manual login or manual check. Claude check-ins use print mode, which skips the trust dialog.
 - Do not bake credentials into the image.
 - After changing scripts or Dockerfile, run `docker compose up -d --build`.
 
