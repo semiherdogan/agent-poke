@@ -27,7 +27,7 @@ else
 fi
 
 run_agent() {
-    local name="$1"
+    local name="$1" rc
 
     case "$name" in
         codex)
@@ -36,6 +36,11 @@ run_agent() {
                 return 127
             fi
             expect "$DRIVER" codex "${CHECKIN_PROMPT:-Hey!}"
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+                echo "[fail] codex exit=$rc"
+                return "$rc"
+            fi
             ;;
         claude)
             if ! command -v claude >/dev/null 2>&1; then
@@ -61,14 +66,25 @@ run_agent() {
                 echo "[skip] ollama missing OLLAMA_API_KEY"
                 return 127
             fi
-            curl -fsS --max-time "${OLLAMA_TIMEOUT_SECS:-90}" https://ollama.com/api/chat \
+            local body
+            body="$(curl -fsS --max-time "${OLLAMA_TIMEOUT_SECS:-90}" https://ollama.com/api/chat \
                 -H "Authorization: Bearer $OLLAMA_API_KEY" \
                 -H "Content-Type: application/json" \
                 -d "$(jq -n \
                     --arg model "${OLLAMA_MODEL:-gpt-oss:120b}" \
                     --arg content "${CHECKIN_PROMPT:-Hey!}" \
-                    '{model: $model, messages: [{role: "user", content: $content}], stream: false}')" \
-                | jq -r '"[ok] ollama model=\(.model) done=\(.done)", (.message.content // empty)'
+                    '{model: $model, messages: [{role: "user", content: $content}], stream: false}')")"
+            rc=$?
+            if [ "$rc" -eq 0 ] && jq -e 'type == "object" and (has("error") | not) and .done == true and (.message.content | type == "string" and length > 0)' >/dev/null 2>&1 <<< "$body"; then
+                jq -r '"[ok] ollama model=\(.model) done=\(.done)", .message.content' <<< "$body"
+            else
+                echo "[fail] ollama exit=$rc"
+                printf '%s\n' "$body"
+                if [ "$rc" -ne 0 ]; then
+                    return "$rc"
+                fi
+                return 1
+            fi
             ;;
         *)
             echo "[skip] unsupported agent '$name'"
@@ -79,9 +95,9 @@ run_agent() {
 }
 
 notify_failure() {
-    local text clean entry name rc curl_err curl_rc
+    local text clean entry name curl_err curl_rc token
 
-    if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TELEGRAM_CHAT_ID:-}" ]; then
+    if [ -z "${TELEGRAM_NOTIFY_URL:-}" ]; then
         echo "[skip] telegram not configured"
         return 0
     fi
@@ -103,9 +119,8 @@ notify_failure() {
         text="$clean"
     fi
 
-    # Capture stderr so the token can be redacted if curl ever echoes the URL.
-    curl_err="$(curl -fsS --max-time 15 -o /dev/null "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-        --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+    # Capture stderr so the URL and its embedded bot token can be redacted if curl echoes them.
+    curl_err="$(curl -fsS --max-time 15 -o /dev/null "$TELEGRAM_NOTIFY_URL" \
         --data-urlencode "text=${text}" 2>&1)"
     curl_rc=$?
     if [ "$curl_rc" -eq 0 ]; then
@@ -113,7 +128,17 @@ notify_failure() {
     else
         echo "[warn] telegram notification failed (curl exit=$curl_rc)"
         if [ -n "$curl_err" ]; then
-            echo "${curl_err//"$TELEGRAM_BOT_TOKEN"/<redacted>}"
+            # curl may print only part of the URL, so redact the token on its own too.
+            token=""
+            if [[ "$TELEGRAM_NOTIFY_URL" == *"/bot"* ]]; then
+                token="${TELEGRAM_NOTIFY_URL#*/bot}"
+                token="${token%%/*}"
+            fi
+            curl_err="${curl_err//"$TELEGRAM_NOTIFY_URL"/<redacted>}"
+            if [ -n "$token" ]; then
+                curl_err="${curl_err//"$token"/<redacted>}"
+            fi
+            echo "$curl_err"
         fi
     fi
     return 0

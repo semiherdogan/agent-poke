@@ -133,14 +133,13 @@ Override the message with `CHECKIN_PROMPT` in `docker-compose.yml`.
 
 ## Failure Notifications
 
-The runner can send a Telegram message when a check-in fails. Put the values in `.env`, not in git:
+The runner can send a Telegram message when a check-in fails. It uses one variable holding the full Bot API sendMessage URL, including the chat id. The URL embeds the bot token, so keep it in `.env` and never commit it:
 
 ```sh
-TELEGRAM_BOT_TOKEN=your_bot_token
-TELEGRAM_CHAT_ID=your_chat_id
+TELEGRAM_NOTIFY_URL=https://api.telegram.org/botYOUR_BOT_TOKEN/sendMessage?chat_id=@your_channel
 ```
 
-A message is sent only when an agent's check-in exits non-zero. If either variable is unset, the runner logs `[skip] telegram not configured`.
+A message is sent only when an agent's check-in exits non-zero. If the variable is unset or empty, the runner logs `[skip] telegram not configured`.
 
 Test the path with an unsupported agent name, which exits non-zero without contacting any provider:
 
@@ -148,9 +147,9 @@ Test the path with an unsupported agent name, which exits non-zero without conta
 docker compose run --rm agent-poke checkin bogus
 ```
 
-Notified: any agent that exits non-zero. That covers Claude check-in failures, a missing CLI binary, an unsupported agent name, and Ollama enabled without `OLLAMA_API_KEY`.
+Notified: any agent that exits non-zero. That covers Claude check-in failures, a failed Ollama API request, Ollama enabled without `OLLAMA_API_KEY`, a Codex driver that exits non-zero, a missing CLI binary, and an unsupported agent name.
 
-Not notified (known limitation): a Codex run where the interactive driver finished without a real response, and an Ollama API request that fails after it is sent. Those two paths do not propagate a non-zero exit.
+Not notified (known limitation): a Codex run where the interactive driver exits normally without a real model response, for example when the Codex login has expired, because the driver does not verify the response.
 
 ## Trust and Usage Notes
 
